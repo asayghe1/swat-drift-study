@@ -1,0 +1,103 @@
+# =====================================================================
+# Configuration for the SWaT drift-study analysis pipeline.
+#
+# All analyst-facing parameters live here. The pipeline reads this file
+# and uses no hidden defaults; modifying any value below is enough to
+# re-run the analysis under different assumptions.
+#
+# Parameters used to produce the paper's tables and figures are the
+# defaults below. Change them at your own risk.
+# =====================================================================
+
+# --- Paths ----------------------------------------------------------
+paths:
+  # Where the raw SWaT captures live (NOT committed to git).
+  # Obtain from iTrust; see docs/DATA_ACCESS.md.
+  raw_data_root: ./raw_data
+
+  # Where derived outputs (CSV tables) are written.
+  out_root: ./results
+
+  # Where figure PDFs are written.
+  figures_root: ./figures
+
+# --- Captures -------------------------------------------------------
+captures:
+  # Each capture: id, expected filename pattern, recording date, role.
+  - id: C1
+    file: SWaT.A11_OTDataset_Feb_26/SWaT.A10_HMI_20260219.xlsx
+    date: 2026-02-19
+    role: normal
+  - id: C2
+    file: SWaT.A11_OTDataset_Feb_26/SWaT.A10_HMI_20260220.xlsx
+    date: 2026-02-20
+    role: normal
+  - id: C3
+    file: SWaT.A12_HMI_20260311.xlsx
+    date: 2026-03-11
+    role: normal_then_attack
+
+# --- Preprocessing --------------------------------------------------
+preprocessing:
+  # C3 normal-window length (hours from first timestamp).
+  # Attack portion is discarded; never enters the analysis.
+  c3_normal_window_hours: 4.0
+
+  # Initial transient discarded from every capture before metric
+  # computation, to avoid mistaking plant warm-up for drift.
+  warmup_minutes: 10
+
+  # "Bad Input" string handling.
+  bad_input_literal: "Bad Input"
+
+  # Maximum gap (seconds) that is repaired by forward-fill.
+  # Longer gaps are left missing and excluded pairwise.
+  forward_fill_max_gap_seconds: 5
+
+  # Alarm tags that are uniformly "Bad Input" across all captures and
+  # therefore excluded from drift scoring.
+  excluded_alarm_tags:
+    - PSH301
+    - DPSH301
+    - PSH501
+    - PSL501
+
+# --- Within-capture baseline ----------------------------------------
+within_capture:
+  # Non-overlapping window length for the within-capture noise floor.
+  window_minutes: 30
+
+  # Window-length sensitivity sweep (used in §4.4 robustness check).
+  sensitivity_windows_minutes: [15, 30, 60]
+
+# --- Drift metrics --------------------------------------------------
+metrics:
+  # Histogram bins for Jensen-Shannon divergence between continuous tags.
+  continuous_jsd_bins: 50
+
+  # Number of states per discrete tag (auto-detected if null).
+  discrete_n_states: null
+
+# --- Statistical treatment ------------------------------------------
+statistics:
+  # Moving-block bootstrap for Wasserstein CIs.
+  bootstrap:
+    n_replicates: 1000
+    # Block size per tag: b = ceil(60 * (1 + rho1) / (1 - rho1)) seconds,
+    # clipped to [b_floor, b_ceiling].
+    block_size_rule: "lag1_autocorr"
+    block_size_floor_seconds: 60
+    block_size_ceiling_seconds: 600
+
+  # Multiple-comparisons control across the family of KS tests.
+  fdr:
+    method: "benjamini_hochberg"
+    alpha: 0.05
+
+# --- Reporting ------------------------------------------------------
+reporting:
+  # Threshold above which a tag is flagged as unstable.
+  drift_ratio_threshold: 1.0
+
+  # Random seed for any stochastic step (bootstrap resampling, etc.).
+  random_seed: 20260219

@@ -1,0 +1,49 @@
+cff-version: 1.2.0
+title: >-
+  Non-Stationary Baselines in ICS Anomaly Detection — SWaT
+  Drift Study (analysis pipeline)
+message: >-
+  If you use this software, please cite both the software and
+  the accompanying paper.
+type: software
+authors:
+  - given-names: Ali
+    family-names: Sayghe
+    email: sayghea@rcjy.edu.sa
+    affiliation: >-
+      Department of Electrical Engineering, Yanbu Industrial College,
+      Yanbu, Saudi Arabia
+  - given-names: Abdulaziz J.
+    family-names: Almaysari
+    affiliation: >-
+      Department of Mechanical and Aerospace Engineering,
+      FAMU-FSU College of Engineering, Tallahassee, USA
+repository-code: 'https://github.com/<USER>/swat-drift-study'
+abstract: >-
+  Analysis pipeline, configuration, derived per-tag drift tables,
+  and figure-generation code for a measurement study of baseline
+  stability in the SWaT industrial control system testbed. The
+  pipeline classifies historian tags by type, computes type-matched
+  between-capture statistical distances (Wasserstein, KS, TV, JSD,
+  transition matrices), anchors each distance against a
+  within-capture noise floor, and reports a per-tag drift ratio.
+keywords:
+  - industrial control systems
+  - SWaT testbed
+  - anomaly detection
+  - concept drift
+  - dataset quality
+  - measurement
+license: MIT
+preferred-citation:
+  type: article
+  title: >-
+    Non-Stationary Baselines in Industrial Control System Anomaly
+    Detection: A Measurement Study of the SWaT Testbed
+  authors:
+    - given-names: Ali
+      family-names: Sayghe
+    - given-names: Abdulaziz J.
+      family-names: Almaysari
+  year: 2026
+  journal: '(Submitted)'

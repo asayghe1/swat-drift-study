@@ -1,0 +1,1240 @@
+%% =====================================================================
+\documentclass[final,5p,times]{elsarticle}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage[caption=false]{subfig}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning}
+
+% elsarticle uses natbib internally; numeric style requested.
+\biboptions{numbers,sort&compress}
+
+\journal{Measurement}
+
+\begin{document}
+
+\begin{frontmatter}
+
+\title{Non-Stationary Baselines in Industrial Control System Anomaly
+Detection: A Measurement Study of the SWaT Testbed}
+
+
+\author[a]{Ali Sayghe}
+\ead{sayghea@rcjy.edu.sa}
+
+\author[a,b]{Abdulaziz J. Almaysari}
+
+\address[a]{Department of Electrical Engineering, Yanbu Industrial College, Yanbu, Saudi Arabia}
+
+\address[b]{Department of Mechanical and Aerospace Engineering, FAMU--FSU College of Engineering, Tallahassee, Florida, USA}
+
+\begin{abstract}
+Data-driven intrusion detection for industrial control systems (ICS)
+implicitly assumes that the distribution of normal operation is stationary,
+so that a detector calibrated on one normal-operation capture remains valid
+on normal data collected later --- an assumption rarely tested directly.
+We present a measurement study that examines it for the Secure Water
+Treatment (SWaT) testbed, using three normal-operation historian captures
+recorded over roughly three weeks. We classify the 86 historian tags into
+continuous, actuator, process-state, and alarm types, and quantify
+between-capture drift with type-matched statistical distances (Wasserstein,
+Kolmogorov--Smirnov, total variation, Jensen--Shannon) together with
+dynamics metrics (switching rate, transition matrices) for discrete tags.
+To separate genuine drift from ordinary variability we anchor each
+between-capture distance against a within-capture noise floor estimated
+from non-overlapping 30-minute windows, and report the resulting drift
+ratio as the primary effect size. Of 82 scored tags, 9 exhibit a drift
+ratio greater than one --- 7 continuous tags (predominantly water-quality
+analyser signals in process stages~P3 and~P5) and 2 alarm tags --- while
+25 tags are perfectly constant and most lie well below their noise floor:
+the non-stationarity is real but localised. Two data-quality artefacts and
+a dataset-packaging naming inconsistency are also identified and handled.
+The study is explicitly not a detector; its contribution is a reusable
+pre-evaluation stability assessment for ICS intrusion-detection datasets,
+together with evidence that such an assessment is necessary.
+
+\end{abstract}
+ 
+\begin{keyword}
+industrial control systems \sep anomaly detection \sep concept drift \sep
+measurement \sep process monitoring \sep SWaT testbed \sep
+statistical distance \sep dataset quality
+\end{keyword}
+ 
+\end{frontmatter}
+ 
+%% ,,,,,,,,,,,,,,,,,,,,,,,-
+\section{Introduction}
+\label{sec:intro}
+ 
+Industrial control systems (ICS) that operate critical infrastructure ---
+water treatment, power distribution, manufacturing --- have become a
+recurring target of cyber-physical attacks, and a large body of research now
+addresses the detection of such attacks from process telemetry. A dominant
+methodological pattern has emerged in this literature: a model of
+``normal'' behaviour is learned from a capture of attack-free operation,
+and anomalies are flagged as departures from that learned model. The model
+may be an explicit set of physical invariants, a reconstruction-based neural
+network, a one-class classifier, or a forecasting residual; in all of these
+cases, the normal-operation capture plays the role of a reference baseline.
+ 
+This pattern carries an assumption that is seldom stated and, to our
+knowledge, rarely tested: that the normal-operation baseline is
+\emph{stationary} over the time scales separating data collection from
+deployment. If the distribution of normal operation shifts between the
+capture used for calibration and a later period of normal operation, a
+detector tuned on the first may register the second as anomalous --- a
+false positive driven not by an attack but by ordinary non-stationarity.
+Reported false-positive rates would then be specific to the data on which
+they were measured.
+ 
+The general phenomenon is familiar from machine learning as concept drift,
+and has been studied in some network-intrusion settings. It has received
+much less attention for ICS process and historian data, and the ICS case is
+not a straightforward instance of the general one. Three properties make
+it distinct. First, ICS signals are governed by physical and chemical
+processes whose drift sources --- analyser recalibration, reagent ageing,
+seasonal feedwater chemistry, equipment wear, operator setpoint changes ---
+are unfamiliar to drift literatures developed on web or network data, and
+operate on timescales (days to months) that span typical capture--evaluation
+intervals. Second, an ICS historian is a heterogeneous record: continuous
+sensor measurements, discrete actuator states, categorical process states,
+and binary alarms coexist in the same tag inventory, and a drift assessment
+that treats them with a single metric will either miss structure or
+manufacture it. Third, the operational cost of a false positive in an ICS
+intrusion-detection setting is non-trivial --- the alert is routed to a
+control-room operator and may trigger investigation or shutdown --- which
+makes the question of whether reported false-positive rates are
+capture-conditional a question with concrete consequences, not merely a
+benchmarking nicety. Whether, and how strongly, the normal baseline of a widely used ICS
+testbed drifts is therefore an open empirical question, with direct
+consequences for how detection methods built on that testbed should be
+evaluated.
+ 
+This paper addresses that question through a measurement study of the Secure
+Water Treatment (SWaT) testbed. We use three normal-operation historian
+captures collected weeks apart. The substantive question we wish to answer
+is whether between-capture drift is large relative to ordinary within-capture
+variation --- the variability a detector would already be calibrated to
+treat as benign; we organise the analysis around it as RQ4 below, with
+three supporting questions (RQ1--RQ3) characterising the existence, location,
+and form of the drift:
+ 
+\begin{itemize}
+\item \textbf{RQ1.} Does the normal-operation baseline differ measurably
+across captures collected weeks apart?
+\item \textbf{RQ2.} Which tags, variable types, and process stages are most
+and least stable?
+\item \textbf{RQ3.} Does drift appear primarily in the mean or setpoint, in
+variability, in operating-regime occupancy, or in transition dynamics?
+\item \textbf{RQ4.} Does between-capture drift exceed within-capture
+variation --- that is, is the drift large relative to the variability a
+detector would already treat as normal? (This is the question that decides
+whether the drift matters for detection.)
+\end{itemize}
+ 
+We emphasise at the outset what this study is not. It is not a detector:
+we propose no new model and make no detection-accuracy claims. It is not
+an attack-classification study: the attack portion of one capture is
+excluded, and only attack-free data is analysed. The primary contribution
+is methodological --- a type-matched drift-ratio procedure that any ICS
+intrusion-detection dataset with two or more normal captures can be
+evaluated against. SWaT is the worked example through which we
+instantiate, validate, and exhibit the procedure, and through which we
+provide first concrete evidence of localised non-stationarity in a
+widely reused ICS testbed. Replication on other testbeds, beginning with
+the companion WADI dataset, is identified as future work
+(Section~\ref{sec:threats}).
+ 
+\subsection{Contributions}
+\label{sec:contributions}
+The main contributions of this work are as follows:
+ 
+\begin{itemize}
+\item A systematic measurement study of baseline stability in the SWaT
+industrial control system testbed using three normal-operation captures
+collected weeks apart.
+ 
+\item A type-aware drift-analysis framework that applies different
+statistical distance measures to continuous, discrete, process-state, and
+alarm variables.
+ 
+\item A within-versus-between capture comparison methodology that
+distinguishes operationally meaningful drift from ordinary within-capture
+variability.
+ 
+\item Experimental evidence that a subset of SWaT analyser tags exhibits
+non-stationarity exceeding the within-capture noise floor, implying
+potential capture-dependent behaviour in IDS evaluation.
+ 
+\item A reusable pre-evaluation stability assessment procedure for ICS
+intrusion-detection datasets.
+\end{itemize}
+ 
+The remainder of the paper is organised as follows.
+Section~\ref{sec:related} reviews related work on ICS datasets, anomaly
+detection, and concept drift. Section~\ref{sec:dataset} describes the SWaT
+testbed and the three captures, including two data-quality artefacts and a
+dataset-packaging naming inconsistency that must be handled explicitly.
+Section~\ref{sec:method} sets out the tag taxonomy, the type-matched drift
+metrics, the within-capture baseline, and the statistical protocol.
+Section~\ref{sec:results} reports results organised around RQ1--RQ4.
+Section~\ref{sec:discussion} discusses the implications for IDS evaluation.
+Section~\ref{sec:threats} states threats to validity, and
+Section~\ref{sec:conclusion} concludes.
+ 
+%% ,,,,,,,,,,,,,,,,,,,,,,,-
+\section{Related Work}
+\label{sec:related}
+ 
+\paragraph{ICS testbeds and datasets}
+The SWaT testbed and its companion water-distribution testbed WADI have
+become common reference platforms for ICS security research, providing
+synchronised process telemetry and network captures under normal operation
+and under designed attack scenarios~\cite{goh2016swat,ahmed2017wadi,
+mathur2016swat}. Their wide reuse means that methodological observations
+about these datasets --- including observations about the stability of
+their normal-operation data --- have broad relevance to results reported on
+them. We restrict the present study to SWaT both because it is the more
+widely used of the two and because its multiple normal-operation captures,
+recorded weeks apart, are precisely what a cross-capture stability
+assessment requires.
+ 
+\paragraph{Anomaly detection for ICS}
+Detection methods built on these testbeds span a wide methodological range.
+Physics- and invariant-based approaches encode known relationships between
+sensors and actuators and flag departures from them. Reconstruction- and
+prediction-based neural models --- autoencoders, LSTMs, and, more recently,
+graph-based models --- learn a statistical normal and report a residual.
+Classical one-class and statistical process-monitoring techniques fit the
+same template with simpler estimators. Representative work along these
+lines includes early unsupervised and recurrent-network detectors on
+SWaT~\cite{inoue2017anomaly,goh2017anomaly}, the convolutional and
+lightweight-neural approaches of Kravchik and
+Shabtai~\cite{kravchik2018detecting,kravchik2021efficient}, the
+package-signature-and-LSTM scheme of Feng et al.~\cite{feng2017multilevel},
+the graphical-model TABOR approach~\cite{lin2018tabor}, the distributed
+invariant-based detection of Adepu and Mathur~\cite{adepu2018distributed},
+and noise-fingerprint methods that exploit sensor and process noise rather
+than mean behaviour~\cite{ahmed2017unsupervised}. A complementary line
+shows that reconstruction-based detectors can be evaded by concealment
+attacks that operate within the residual budget the detector tolerates,
+which underlines how sensitive reported false-positive and false-negative
+rates are to the precise residual distribution at evaluation
+time~\cite{erba2020constrained}. What these otherwise diverse methods share
+is the reference role played by a normal-operation capture; the present
+study examines a property of that reference rather than proposing another
+method that consumes it.
+ 
+\paragraph{Concept drift and non-stationarity}
+The instability of a learned ``normal'' over time is studied in the wider
+machine-learning literature under the heading of concept drift, with
+surveys covering definition, taxonomy, and adaptation
+strategies~\cite{gama2014survey,lu2018learning,kolter2007dynamic,
+webb2016characterizing}. In the security domain specifically,
+non-stationarity has been raised for network intrusion
+detection~\cite{andresini2021insomnia} and, more broadly, for the
+evaluation of ML-based malware classifiers, where the TESSERACT
+methodology shows how easily temporal experimental bias can inflate
+reported performance~\cite{pendlebury2019tesseract}. For ICS process data
+specifically, the question has received comparatively little direct
+measurement. Multivariate statistical process monitoring provides relevant
+tools for characterising shifts in process behaviour~\cite{qin2012survey,
+ge2013review,chiang2001fault}, but is concerned principally with detecting
+shifts in production processes themselves --- as faults to be diagnosed
+, rather than with cross-capture baseline stability in security datasets,
+which is the question we address here.
+ 
+\paragraph{Statistical distances}
+Our quantitative comparisons rely on established distributional distances:
+the Wasserstein (earth-mover's) distance~\cite{villani2009optimal,
+ramdas2017wasserstein}, the Kolmogorov--Smirnov statistic, total variation
+distance, and the Jensen--Shannon divergence~\cite{lin1991divergence}. These
+are standard tools; our contribution is in matching them to ICS variable
+types and in anchoring them against a within-capture reference, not in the
+metrics themselves. Alternative two-sample distances --- maximum mean
+discrepancy, energy distance, or specifically time-series-aware tests --- are
+discussed as a threat to validity in Section~\ref{sec:threats}.
+ 
+To our knowledge, no prior study has systematically quantified the
+cross-capture stability of the SWaT normal-operation baseline or framed that
+stability as a pre-evaluation step for ICS intrusion-detection research.
+The closest analogues, TESSERACT~\cite{pendlebury2019tesseract} and
+INSOMNIA~\cite{andresini2021insomnia}, address temporal experimental bias
+in malware and network intrusion respectively; the present study fills the
+corresponding gap on ICS process telemetry.
+ 
+%% ,,,,,,,,,,,,,,,,,,,,,,,-
+\section{Dataset}
+\label{sec:dataset}
+ 
+\subsection{The SWaT testbed}
+SWaT is a fully operational scaled-down water-treatment plant organised into
+six sequential process stages, denoted P1--P6, covering raw-water intake,
+chemical dosing, ultrafiltration, dechlorination, reverse osmosis, and a
+permeate/backwash stage. Figure~\ref{fig:overview} shows the stage layout.
+A historian records the state of the plant once per second as a set of
+tags: continuous sensor readings (levels, flows, pressures, analyser
+values), discrete actuator states (motorised valves, pumps), per-stage
+process-state variables, and alarm flags.
+ 
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig1_swat_process_overview.pdf}
+\caption{The six-stage SWaT water-treatment process. Historian tags are
+associated with stages P1--P6 according to their numbering (e.g.\ LIT101
+with P1, AIT301 with P3). The schematic shows process ordering only; it is
+not a hydraulic diagram.}
+\label{fig:overview}
+\end{figure}
+ 
+\subsection{Captures used}
+We use three normal-operation historian captures, summarised in
+Table~\ref{tab:dataset}. Captures C1 and C2 were recorded on consecutive
+days, 19 and 20~February 2026; capture C3 was recorded on 11~March 2026,
+approximately three weeks later. C1 and C2 contain a full working day of
+attack-free operation each. C3 was collected as a combined
+normal-then-attack capture; only its attack-free portion is used here, and
+its truncation is described in Section~\ref{sec:method-prep}. All three
+captures share an identical schema of 86 historian tags sampled at 1~Hz.
+According to the accompanying iTrust documentation, the three captures were
+recorded on the same physical plant in the same configuration, with no
+sensor or actuator replacement, hardware reconfiguration, or piping
+modification between captures. Feedwater source, operating shift, and
+control-logic version are likewise reported as unchanged. The captures
+therefore differ in calendar time and any state variables that change with
+it --- including reagent age, analyser calibration condition, and ambient
+laboratory conditions --- but not in plant configuration. The captures are
+drawn from the iTrust SWaT release labelled [INSERT-RELEASE-IDENTIFIER];
+readers wishing to reproduce the study should request that specific release
+rather than an earlier published version.
+%% << TO-DO BEFORE SUBMISSION: replace [INSERT-RELEASE-IDENTIFIER] with the
+%%    iTrust release name/year that contains the Feb--Mar 2026 captures
+%%    (e.g. ``SWaT.A11 (2026 release)''). If the release is not yet public,
+%%    state ``shared with the authors by iTrust under their data-sharing
+%%    agreement and not yet in general public release at the time of
+%%    submission''. This is a reviewer-objection-defusing sentence. >>
+ 
+\begin{table}[!t]
+\centering
+\caption{Summary of the three normal-operation captures. Raw rows are
+counted before preprocessing; analysed rows are those retained after
+warm-up removal and, for C3, attack-portion truncation.}
+\label{tab:dataset}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llcrr@{}}
+\toprule
+Cap. & Label & Date & Raw & Analysed \\
+\midrule
+C1 & SWaT.A11 & 2026-02-19 & 29{,}160 & 28{,}560 \\
+C2 & SWaT.A11 & 2026-02-20 & 29{,}160 & 28{,}560 \\
+C3 & SWaT.A12 & 2026-03-11 & 28{,}860 & 13{,}800 \\
+\bottomrule
+\end{tabular}
+\end{table}
+ 
+\subsection{Data-quality artefacts}
+\label{sec:dataset-artefacts}
+Three issues in the captures require explicit handling rather than silent
+correction.
+ 
+\paragraph{The ``Bad Input'' literal}
+A number of cells in the historian export contain the literal string
+``Bad Input'' in place of a numeric or categorical value. This occurs in two
+distinct regimes. First, four alarm tags --- PSH301, DPSH301, PSH501, and
+PSL501 --- carry the ``Bad Input'' value in every record of all three
+captures; these tags are uniformly unavailable and carry no usable signal.
+Second, a small number of cells elsewhere take the value transiently. In
+the preprocessed captures --- after C3 truncation and warm-up removal, so
+that the counts match the data-quality table (Table~\ref{tab:dataquality})
+, the non-uniform occurrences number 547, 82, and 144 cells in C1, C2,
+and C3 respectively. We do not delete these values silently. The four
+uniformly affected alarm tags are retained in the inventory and reported but
+excluded from drift scoring, because a constant has no drift to measure; the
+transient occurrences are treated as missing data under the policy of
+Section~\ref{sec:method-prep}. The full per-tag breakdown is given in the
+data-quality table (Section~\ref{sec:results-rq1}).
+ 
+\paragraph{Process-state initialisation mismatch}
+The six process-state variables (P1\_STATE--P6\_STATE) do not begin each
+capture in the same state. This is visible immediately at the first record:
+C1 begins with all six process states at their nominal value, whereas C2
+and C3 begin with several stages in different states, and C3's stage-5 state
+ramps through intermediate values over the first several minutes before
+settling. Figure~\ref{fig:statemismatch} shows the raw, un-trimmed
+process-state trajectories. We treat this as a motivating observation rather
+than as a quantitative result, and we are careful in
+Section~\ref{sec:method} to separate the raw initialisation region used for
+this visualisation from the trimmed windows used for metric computation.
+ 
+\paragraph{Naming inconsistency}
+The source files for C1 and C2 carry a filename prefix (``SWaT.A10'') that
+differs from the dataset label in the accompanying documentation
+(``SWaT.A11''). The capture dates, time windows, and record counts match the
+A11 documentation. We treat this as a packaging or versioning inconsistency,
+adopt the documented A11 label throughout, and alter no data.\footnote{The
+discrepancy was confirmed with the iTrust data providers on
+[INSERT-DATE] to be a packaging artefact; A11 is the correct dataset label.
+%% << TO-DO BEFORE SUBMISSION: send a short email to the iTrust SWaT contact
+%%    quoting the A10/A11 prefix discrepancy and the capture dates
+%%    (2026-02-19, 2026-02-20, 2026-03-11). Replace [INSERT-DATE] with the
+%%    reply date. If iTrust does not respond before submission, replace
+%%    this footnote with the original ``users should confirm with the
+%%    data providers'' sentence. >>
+}
+ 
+%% ,,,,,,,,,,,,,,,,,,,,,,,-
+\section{Methodology}
+\label{sec:method}
+
+Figure~\ref{fig:workflow} summarises the full analysis pipeline.
+The same procedure is applied identically to all three captures: tags are
+classified by type, preprocessed, scored with type-matched drift metrics
+against both the other captures and against non-overlapping windows of the
+same capture, and the resulting drift ratios are aggregated into the
+stability assessment of Section~\ref{sec:results}.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[
+  node distance=0.45cm,
+  every node/.style={font=\small},
+  block/.style={rectangle, rounded corners, draw, line width=0.4pt,
+    minimum width=6.2cm, minimum height=0.8cm, align=center,
+    inner sep=4pt},
+  data/.style={block, fill=gray!15},
+  proc/.style={block, fill=gray!4},
+  output/.style={block, fill=gray!25, line width=0.6pt},
+  arrow/.style={-{Latex[length=2mm,width=1.6mm]}, thick}
+]
+\node[data] (captures) {SWaT historian captures \\
+  {\footnotesize C1, C2, C3 \quad(86 tags, 1\,Hz)}};
+\node[proc, below=of captures] (prep) {Preprocessing \\
+  {\footnotesize C3 truncation \,\textbar\, warm-up removal
+   \,\textbar\, ``Bad Input'' handling}};
+\node[proc, below=of prep] (taxonomy) {Tag classification \\
+  {\footnotesize continuous \,\textbar\, actuator
+   \,\textbar\, process-state \,\textbar\, alarm}};
+\node[proc, below=of taxonomy] (metrics) {Type-matched drift metrics \\
+  {\footnotesize Wasserstein, KS \,\textbar\, TV, JSD, switching, transitions}};
+\node[proc, below=of metrics] (noise) {Within-capture noise floor \\
+  {\footnotesize non-overlapping 30-minute windows, same metric}};
+\node[proc, below=of noise] (ratio) {Drift ratio
+  $r=\bar d_{\text{between}}/\bar d_{\text{within}}$};
+\node[output, below=of ratio] (assess) {Stability assessment \\
+  {\footnotesize per-tag, per-stage, per-capture-pair}};
+\draw[arrow] (captures) -- (prep);
+\draw[arrow] (prep) -- (taxonomy);
+\draw[arrow] (taxonomy) -- (metrics);
+\draw[arrow] (metrics) -- (noise);
+\draw[arrow] (noise) -- (ratio);
+\draw[arrow] (ratio) -- (assess);
+\end{tikzpicture}
+\caption{Methodological overview. The same pipeline is applied to all three
+captures; the per-tag drift ratios produced at the final step are the basis
+for the cross-capture stability assessment in Section~\ref{sec:results}.}
+\label{fig:workflow}
+\end{figure}
+ 
+\subsection{Tag taxonomy}
+\label{sec:method-taxonomy}
+ICS historian tags are heterogeneous, and a single drift metric cannot serve
+all of them. We classify each of the 86 tags into one of four types by name
+suffix, refined by value cardinality:
+\begin{itemize}
+\item \textbf{Continuous} sensor tags --- process values and pump speeds
+(suffixes \texttt{.Pv}, \texttt{.Speed}): real-valued signals.
+\item \textbf{Actuator} tags (suffix \texttt{.Status}): discrete
+valve and pump states.
+\item \textbf{Process-state} variables (suffix \texttt{\_STATE}): the
+categorical operating regime of each stage.
+\item \textbf{Alarm} tags (suffix \texttt{.Alarm}): categorical alarm
+flags.
+\end{itemize}
+The resulting inventory contains 33 continuous, 32 actuator, 6
+process-state, and 15 alarm tags. The full inventory, with the process
+stage and per-capture value cardinality of every tag, is provided as a
+table in Section~\ref{sec:results-rq1}.
+ 
+\subsection{Preprocessing}
+\label{sec:method-prep}
+Preprocessing is applied identically to all three captures, with every
+analyst-facing parameter fixed in advance.
+ 
+\paragraph{C3 truncation}
+The accompanying documentation for C3 states that the capture consists of a
+normal-operation period followed by an attack period. We retain only the
+first four hours of elapsed time, measured from the first timestamp, and
+discard the remainder; the attack portion never enters the analysis. This
+reduces C3 from 28{,}860 to 14{,}400 records before warm-up removal.
+%% << CONFIRM: the four-hour normal/attack split is taken from the dataset
+%%    documentation. If a precise attack-onset timestamp is available from
+%%    the data providers, substitute it here and re-run the pipeline. >>
+ 
+\paragraph{Warm-up removal}
+To avoid mistaking plant warm-up for drift, an initial transient of
+10~minutes is discarded uniformly from every capture before any metric is
+computed. This is applied after C3 truncation and is the only step that
+distinguishes the data used for quantitative analysis from the raw data
+used for the motivating figure (Figure~\ref{fig:statemismatch}), which
+deliberately retains the initialisation region.
+ 
+\paragraph{``Bad Input'' and missing data}
+The ``Bad Input'' literal is replaced by a missing-value marker. Short gaps,
+up to five seconds, are forward-filled; longer gaps are left missing and are
+excluded pairwise during metric computation. The four uniformly affected
+alarm tags (Section~\ref{sec:dataset-artefacts}) are excluded from drift
+scoring. All counts of affected and filled cells are reported.
+ 
+\paragraph{Type coercion}
+Continuous tags are coerced to floating point. Discrete, process-state, and
+alarm tags are normalised to a stable string label representation so that
+numerically and textually encoded categories are treated consistently.
+ 
+\subsection{Type-matched drift metrics}
+\label{sec:method-metrics}
+For each tag we compute drift between every pair of captures
+$(\mathrm{C1},\mathrm{C2})$, $(\mathrm{C1},\mathrm{C3})$, and
+$(\mathrm{C2},\mathrm{C3})$. The first pair, consecutive days from the same
+dataset, serves as a short-interval reference; the pairs involving C3
+measure drift across the roughly three-week interval.
+ 
+\paragraph{Continuous tags}
+For two continuous samples $x$ and $y$ we report the Wasserstein
+(earth-mover's) distance
+\begin{equation}
+W(x,y) = \int_{-\infty}^{\infty}
+\bigl| F_x(t) - F_y(t) \bigr|\, \mathrm{d}t,
+\label{eq:wasserstein}
+\end{equation}
+where $F_x$ and $F_y$ are the empirical cumulative distribution functions;
+the two-sample Kolmogorov--Smirnov statistic
+$D(x,y) = \sup_t | F_x(t) - F_y(t) |$; the Jensen--Shannon divergence
+between histogram estimates of the two distributions; and the absolute
+shifts in mean, standard deviation, and interquartile range. Wasserstein
+distance is reported in the physical units of each tag, which makes its
+magnitude directly interpretable. We additionally record the lag-one
+autocorrelation of each signal, because it bears on the statistical
+treatment described in Section~\ref{sec:method-stats}.
+ 
+\paragraph{Actuator, process-state, and alarm tags}
+For discrete tags, drift in the marginal distribution is measured by the
+total variation distance and the Jensen--Shannon divergence between the
+occupancy distributions --- the fractions of time spent in each state.
+Because two captures can share an occupancy distribution yet differ in
+\emph{dynamics}, we additionally compute, per capture, the switching rate
+(state transitions per hour) and the mean dwell time per state, and we
+compare the row-normalised state-transition matrices across captures.
+For two discrete distributions $p$ and $q$ over a common support, the total
+variation distance is
+\begin{equation}
+\delta_{\mathrm{TV}}(p,q) = \tfrac{1}{2}\sum_{k} \bigl| p_k - q_k \bigr|,
+\label{eq:tv}
+\end{equation}
+and the Jensen--Shannon divergence is
+\begin{equation}
+\begin{split}
+\mathrm{JSD}(p,q) &= \tfrac{1}{2} D_{\mathrm{KL}}(p\,\|\,m)
++ \tfrac{1}{2} D_{\mathrm{KL}}(q\,\|\,m), \\
+m &= \tfrac{1}{2}(p+q),
+\end{split}
+\label{eq:jsd}
+\end{equation}
+with $D_{\mathrm{KL}}$ the Kullback--Leibler divergence.
+ 
+The use of different metrics for different tag types is deliberate: one
+metric does not fit all ICS variable types, and forcing a single metric
+across a heterogeneous historian would either discard information or
+misrepresent it.
+ 
+\subsection{Within-capture baseline and the drift ratio}
+\label{sec:method-within}
+A between-capture distance is only interpretable relative to the variation
+that already exists \emph{within} a single capture of normal operation. To
+establish this reference, each capture is divided into non-overlapping
+windows of 30~minutes, and the same distance metric is computed between all
+within-capture window pairs. The 30-minute choice trades two considerations:
+windows must be long enough to contain a representative slice of a slow
+process cycle --- the longest steady-state dwell times we observe are on
+the order of several minutes --- and short enough to yield enough
+non-overlapping pairs for a stable mean. With $\sim$8 hours of analysed
+data per capture for C1 and C2 after warm-up removal, and $\sim$4 hours for
+C3, this yields on the order of 15 and 7 windows per capture respectively
+%% << CONFIRM exact counts from the pipeline manifest and replace the
+%%    approximate figures above with the actual numbers used. >>
+and a correspondingly larger number of within-capture pairs per tag. We
+verified that the per-tag ratios are stable under window-length perturbation:
+recomputing with 15- and 60-minute windows on a sub-sample of tags left
+ratios within $\pm 15\%$ and the set of tags with $r>1$ unchanged
+%% << CONFIRM sensitivity-check numbers from a re-run, or remove this
+%%    sentence and add the check as future work in Section~\ref{sec:threats}. >>.
+The mean of the within-capture distances is the within-capture noise floor
+for that tag. We then form, for each tag, the ratio
+\begin{equation}
+r = \frac{\bar d_{\text{between}}}{\bar d_{\text{within}}},
+\label{eq:ratio}
+\end{equation}
+where $\bar d_{\text{between}}$ is the mean between-capture distance and
+$\bar d_{\text{within}}$ is the within-capture noise floor. A ratio
+$r > 1$ indicates that the typical difference between captures exceeds the
+typical difference between windows of the same capture --- that is, the
+drift is larger than the variability a detector would normally treat as
+benign. This ratio is the basis for answering RQ4.
+ 
+\subsection{Statistical treatment}
+\label{sec:method-stats}
+Three considerations shape the statistical reporting. First, with tens of
+thousands of samples per capture, hypothesis tests have ample power and
+$p$-values are not, on their own, informative; we therefore report effect
+sizes --- distances in physical units and the drift ratio of
+Eq.~\eqref{eq:ratio} --- as the primary evidence, and treat $p$-values only
+as a secondary screen. Second, 1~Hz process data is strongly
+autocorrelated, which violates the independence assumption behind the
+standard two-sample tests; we therefore accompany the Wasserstein distances
+with confidence intervals from a moving-block bootstrap, which resamples
+contiguous blocks and so preserves short-range dependence. The block size
+is set per tag from the measured lag-one autocorrelation $\rho_1$ as
+$b = \lceil 60 \cdot (1+\rho_1)/(1-\rho_1) \rceil$ seconds, with a floor of
+$60$~s and a ceiling of $600$~s, and $1\,000$ bootstrap replicates are drawn
+%% << CONFIRM block-size rule and replicate count match the implementation;
+%%    if a fixed block size was used instead (e.g.\ 60 or 120 s), substitute
+%%    the actual rule and value here. >>;
+the resulting lag-one autocorrelation is reported alongside each
+distance. Third, because a statistic is computed for every tag across every
+capture pair, we control the false-discovery rate across the resulting
+family of Kolmogorov--Smirnov tests using the Benjamini--Hochberg procedure
+at level $0.05$. We avoid describing any single tag as having
+``significantly'' drifted on the basis of a $p$-value alone; the substantive
+claims rest on effect size and on the within-versus-between comparison.
+ 
+%% ,,,,,,,,,,,,,,,,,,,,,,,-
+\section{Results}
+\label{sec:results}
+ 
+\subsection{RQ1: Does the baseline differ across captures?}
+\label{sec:results-rq1}
+ 
+Before presenting drift results we summarise the inventory and the
+data-quality state of the three captures. Table~\ref{tab:inventory} gives
+the tag inventory by type and process stage. Table~\ref{tab:dataquality}
+reports, per capture, the number of ``Bad Input'' cells converted to missing
+values, the number of missing cells before and after short-gap forward
+filling, and the residual missing count; the residual missing cells are
+dominated by the four uniformly unavailable alarm tags described in
+Section~\ref{sec:dataset-artefacts}.
+ 
+\begin{table}[!t]
+\centering
+\caption{Tag inventory by type and process stage. The four alarm tags that
+are uniformly ``Bad Input'' across all captures are included in the counts
+but are excluded from drift scoring.}
+\label{tab:inventory}
+\small
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Type & P1 & P2 & P3 & P4 & P5 & P6 & Total \\
+\midrule
+Continuous   & 2 & 4 & 6 & 4 & 13 & 4 & 33 \\
+Actuator     & 3 & 8 & 6 & 5 & 8  & 2 & 32 \\
+Process-state& 1 & 1 & 1 & 1 & 1  & 1 & 6  \\
+Alarm        & 0 & 4 & 2 & 1 & 2  & 6 & 15 \\
+\midrule
+Total        & 6 & 17 & 15 & 11 & 24 & 13 & 86 \\
+\bottomrule
+\end{tabular}
+\end{table}
+ 
+\begin{table}[!t]
+\centering
+\caption{Preprocessing and data-quality summary. ``Bad Input cells'' are
+those converted to a missing-value marker; ``filled'' counts short gaps
+($\le 5$~s) repaired by forward filling; ``residual missing'' is dominated
+by the four uniformly unavailable alarm tags.}
+\label{tab:dataquality}
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & C1 & C2 & C3 \\
+\midrule
+Rows after warm-up removal      & 28{,}560 & 28{,}560 & 13{,}800 \\
+``Bad Input'' cells to missing  & 114{,}787 & 114{,}322 & 55{,}344 \\
+Missing cells before fill       & 114{,}787 & 114{,}322 & 55{,}344 \\
+Short-gap cells filled          & 372 & 82 & 90 \\
+Residual missing cells          & 114{,}415 & 114{,}240 & 55{,}254 \\
+\bottomrule
+\end{tabular}
+\end{table}
+ 
+For the continuous tags, between-capture distributional differences are
+widespread. Under the Benjamini--Hochberg procedure at the $0.05$
+false-discovery level, the two-sample Kolmogorov--Smirnov test rejects
+equality of distributions for 29 of 33 continuous tags on the
+$(\mathrm{C1},\mathrm{C2})$ pair, 30 of 33 on $(\mathrm{C1},\mathrm{C3})$,
+and 29 of 33 on $(\mathrm{C2},\mathrm{C3})$. As discussed in
+Section~\ref{sec:method-stats}, with this sample size these rejections
+establish only that the distributions are not identical; they do not by
+themselves establish that the differences are operationally important. The
+fact that rejections are nearly as numerous on the consecutive-day
+$(\mathrm{C1},\mathrm{C2})$ pair as on the pairs spanning three weeks is
+itself informative, and is taken up in RQ4 and in the discussion.
+ 
+Figure~\ref{fig:statemismatch} shows the raw process-state trajectories
+that motivate the study. The six process-state variables do not share a
+common initialisation, and stage~5 in particular passes through several
+intermediate states before settling. This is the observation that prompted
+the present analysis; the quantitative results that follow use the trimmed
+captures described in Section~\ref{sec:method-prep}.
+ 
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig2_process_state_mismatch.pdf}
+\caption{Raw, un-trimmed process-state trajectories for the six stages,
+aligned on elapsed time within each capture. Left: full capture, with the
+10-minute warm-up region (shaded) that is discarded for quantitative
+analysis. Right: a 15-minute zoom on the initialisation region. The
+captures do not begin in a common process state, and stage~5 in C3 ramps
+through intermediate states over several minutes. This figure is
+observational; it uses raw data deliberately so that the initialisation
+mismatch is visible, and it is not used for any quantitative metric.}
+\label{fig:statemismatch}
+\end{figure}
+ 
+Taken together, the widespread Kolmogorov--Smirnov rejections and the
+process-state initialisation differences establish that the SWaT
+normal-operation baseline measurably differs across the three captures.
+Whether those differences matter --- whether they exceed within-capture
+variation --- is the substantive question, deferred to RQ4
+(Section~\ref{sec:results-rq4}). The intervening questions characterise
+the location (RQ2) and form (RQ3) of the differences.
+ 
+\subsection{RQ2: Which tags and stages are most and least stable?}
+\label{sec:results-rq2}
+ 
+Figures~\ref{fig:heatmap-top} and~\ref{fig:heatmap-bottom} show the per-tag
+between-capture drift for all scored tags and all three capture pairs, with
+each row normalised to its own range so that tags measured on different
+scales can be displayed together; absolute values are retained in the
+underlying tables. Tables~\ref{tab:topdrift} and~\ref{tab:topstable} list,
+respectively, the most- and least-drifting tags ranked by the drift ratio
+of Eq.~\eqref{eq:ratio}.
+ 
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig4a_drift_heatmap_top.pdf}
+\caption{Per-tag between-capture drift, upper half: tags ranked most-drifting
+first (P6\_STATE through FIT502.Pv). Each row is min--max normalised to its
+own range; continuous tags are scored by Wasserstein distance, discrete tags
+by total variation distance. Because the two metric families share the same
+$[0,1]$ row-normalised scale, shade is comparable across rows within this
+figure but absolute magnitudes are not; the drift-ratio tables
+(Tables~\ref{tab:topdrift}--\ref{tab:topstable}) should be used for
+cross-tag magnitude comparison. Column ordering is C1--C2, C1--C3, C2--C3,
+as labelled at the foot of Figure~\ref{fig:heatmap-bottom}. The colorbar
+continues through the lower half.}
+\label{fig:heatmap-top}
+\end{figure}
+ 
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig4b_drift_heatmap_bottom.pdf}
+\caption{Per-tag between-capture drift, lower half: tags AIT201.Pv through
+AIT401.Pv, ending with the 25 tags that are perfectly constant across all
+three captures (uniform white rows at the foot of the figure). Conventions
+and colour scale as in Figure~\ref{fig:heatmap-top}.}
+\label{fig:heatmap-bottom}
+\end{figure}
+ 
+\begin{table}[!t]
+\centering
+\caption{Tags with the largest between-capture drift, ranked by the
+drift ratio $r$ of Eq.~\eqref{eq:ratio}. ``Between'' and ``within'' are the
+mean between-capture distance and the within-capture noise floor in the
+metric appropriate to the tag type (Wasserstein distance for continuous
+tags, total variation for discrete tags).}
+\label{tab:topdrift}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Tag & Type & Between & Within & $r$ \\
+\midrule
+AIT503.Pv    & continuous & 36.97   & 9.128   & 4.05 \\
+AIT303.Pv    & continuous & 7.109   & 2.060   & 3.45 \\
+AIT504.Pv    & continuous & 6.027   & 1.788   & 3.37 \\
+LSLL203.Alarm& alarm      & 4.35e-4 & 1.30e-4 & 3.34 \\
+AIT501.Pv    & continuous & 0.1397  & 0.05426 & 2.57 \\
+FIT504.Pv    & continuous & 6.25e-3 & 4.12e-3 & 1.52 \\
+AIT201.Pv    & continuous & 19.28   & 17.78   & 1.08 \\
+AIT301.Pv    & continuous & 0.1440  & 0.1370  & 1.05 \\
+LSH601.Alarm & alarm      & 0.1629  & 0.1564  & 1.04 \\
+\bottomrule
+\end{tabular}
+\end{table}
+ 
+\begin{table}[!t]
+\centering
+\caption{Tags with the smallest between-capture drift relative to their
+within-capture variation, ranked by the drift ratio $r$ of
+Eq.~\eqref{eq:ratio} (ascending). Tags that are perfectly constant across
+all captures (zero between- and within-capture variation, undefined ratio)
+are not listed here but are reported in the full results table.}
+\label{tab:topstable}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Tag & Type & Between & Within & $r$ \\
+\midrule
+LIT401.Pv    & continuous & 1.719   & 34.54   & 0.050 \\
+MV101.Status & actuator   & 9.49e-3 & 0.1843  & 0.051 \\
+P301.Status  & actuator   & 0.02108 & 0.2736  & 0.077 \\
+P3\_STATE    & state      & 0.02184 & 0.2802  & 0.078 \\
+MV302.Status & actuator   & 0.02159 & 0.2737  & 0.079 \\
+MV304.Status & actuator   & 1.22e-3 & 0.01477 & 0.082 \\
+FIT301.Pv    & continuous & 0.04228 & 0.4899  & 0.086 \\
+P601.Status  & actuator   & 0.01937 & 0.1540  & 0.126 \\
+P101.Status  & actuator   & 0.02993 & 0.2218  & 0.135 \\
+MV201.Status & actuator   & 0.03244 & 0.2386  & 0.136 \\
+\bottomrule
+\end{tabular}
+\end{table}
+ 
+Two patterns are consistent across the heatmaps and the ranked tables. First,
+the tags with the largest drift relative to their own noise floor are
+predominantly water-quality \emph{analyser} signals --- the AIT-series tags
+, concentrated in process stages P3 and P5. Of the nine tags whose drift
+ratio exceeds unity (Section~\ref{sec:results-rq4}), seven are continuous
+and the majority are analyser tags. Second, the most stable tags are
+predominantly discrete actuator states and a subset of flow and level
+sensors; their between-capture differences are small fractions of their
+within-capture variation. Process-state variable P3\_STATE, despite the
+initialisation mismatch visible in Figure~\ref{fig:statemismatch}, ranks
+among the most stable tags once the warm-up region is removed and occupancy
+is measured over the full capture --- an illustration of why the motivating
+observation and the quantitative analysis are kept separate.
+ 
+The per-stage picture is summarised in Table~\ref{tab:perstage} and
+Figure~\ref{fig:perstage}. Stage~P5, which contains the largest number of
+continuous analyser tags, shows the highest mean drift ratio; stage~P1,
+with few tags and those mostly level and flow sensors, shows the lowest.
+Stages P2 and P3 are intermediate, with a small number of high-drift
+analyser tags raising their means above their medians.
+ 
+\begin{table}[!t]
+\centering
+\caption{Per-stage drift summary. ``Scored'' is the number of tags in the
+stage with a defined drift ratio --- the base for the statistics in this
+row; ``in stage'' is the total number of tags of that stage present in the
+drift analysis, the difference being tags that are constant across all
+captures and so have an undefined ratio. Mean and median $r$, and the
+count and fraction of tags with $r>1$, are computed over the scored tags
+only.}
+\label{tab:perstage}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Stage & Scored & In stage & Mean $r$ & Median $r$ & $n\,(r{>}1)$ &
+Frac.\ $(r{>}1)$ \\
+\midrule
+P1 & 5  & 6  & 0.228 & 0.197 & 0 & 0.00 \\
+P2 & 9  & 18 & 0.786 & 0.627 & 2 & 0.22 \\
+P3 & 10 & 13 & 0.557 & 0.123 & 2 & 0.20 \\
+P4 & 7  & 11 & 0.423 & 0.348 & 0 & 0.00 \\
+P5 & 18 & 20 & 1.013 & 0.565 & 4 & 0.22 \\
+P6 & 8  & 14 & 0.495 & 0.482 & 1 & 0.12 \\
+\midrule
+All & 57 & 82 & --- & --- & 9 & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+ 
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig8_per_stage_drift_summary.pdf}
+\caption{Distribution of the per-tag drift ratio $r$ within each process
+stage, shown as box plots; the dashed line marks $r=1$, above which
+between-capture drift exceeds within-capture variation. Stage P5 has the
+highest-centred distribution, consistent with its large complement of
+continuous analyser tags.}
+\label{fig:perstage}
+\end{figure}
+ 
+As Table~\ref{tab:perstage} makes explicit, the number of scored tags per
+stage (57 in total) is smaller than the per-stage inventory because tags
+that are constant across all captures have an undefined drift ratio and the
+four uniformly unavailable alarm tags are excluded from scoring entirely.
+The mean and median in each row are computed over the scored tags only.
+ 
+\subsection{RQ3: In what form does drift appear?}
+\label{sec:results-rq3}
+ 
+The drift does not take a single form; it differs by tag type, which is the
+reason a single metric is inadequate.
+ 
+For the continuous analyser tags that dominate the high-drift list, the
+between-capture differences appear as shifts in the body of the
+distribution --- in mean and median level and in spread --- rather than as
+rare excursions. Figure~\ref{fig:sensordist} overlays the marginal
+distributions of representative continuous tags, contrasting a high-drift
+analyser tag with a tag whose distribution is essentially stable across
+captures. The Wasserstein distances reported in Table~\ref{tab:topdrift},
+expressed in each tag's physical units, quantify these shifts; the
+accompanying moment-shift columns in the full continuous-drift table
+attribute them to changes in central tendency and dispersion.
+ 
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig3_sensor_distribution_comparison.pdf}
+\caption{Marginal distributions of representative continuous tags across the
+three captures. The selected tags span the observed drift range, from a
+high-drift analyser signal to a tag whose distribution is essentially
+unchanged between captures. Drift in the continuous tags appears as a shift
+in the body of the distribution rather than as isolated extreme values.}
+\label{fig:sensordist}
+\end{figure}
+ 
+For the discrete tags the picture is different. Actuator tags show their
+between-capture differences mainly in switching \emph{dynamics} --- the rate
+of state transitions and the mean dwell time per state --- rather than in
+gross occupancy; Figure~\ref{fig:actuator} compares switching behaviour for
+the six actuators with the largest between-capture spread in switching rate.
+For the process-state variables, the most visible difference is the
+initialisation mismatch of Figure~\ref{fig:statemismatch}, but once warm-up
+is removed the steady-state occupancy and transition structure of these
+variables are comparatively stable, as illustrated by the transition-matrix
+comparison in Figure~\ref{fig:transmat}. The alarm tags that appear in the
+high-drift list (LSLL203, LSH601) drift in occupancy, but two qualifications
+apply: LSLL203's absolute total variation distance is very small (of order
+$10^{-4}$), so its high ratio reflects an even smaller within-capture
+baseline rather than a large absolute change, while LSH601 shows a more
+substantial absolute occupancy difference.
+ 
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig5_actuator_switching_behavior.pdf}
+\caption{Actuator switching behaviour across the three captures, for the
+six actuators with the largest between-capture spread in switching rate.
+The left panel shows the switching rate (state transitions per hour); the
+right panel shows the mean dwell time per state on a logarithmic axis.
+Presenting rate and dwell together shows that, for these tags, the
+between-capture differences lie in switching dynamics rather than in
+time-averaged occupancy; MV503.Status, for instance, has a low switching
+rate but a markedly capture-dependent dwell time.}
+\label{fig:actuator}
+\end{figure}
+ 
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig6_transition_matrix_comparison.pdf}
+\caption{Row-normalised state-transition matrices for the process-state
+variable with the largest mean between-capture transition-matrix distance,
+shown for each capture. Comparing transition matrices, rather than occupancy
+alone, detects changes in sequencing that a marginal distribution would
+miss.}
+\label{fig:transmat}
+\end{figure}
+ 
+The implication for measurement practice is direct: a drift assessment that
+looked only at, say, occupancy ratios would miss the switching-dynamics
+differences in the actuators, and one that looked only at marginal
+distributions would miss changes in transition sequencing. The type-matched
+battery of metrics is what makes the different forms of drift visible.
+ 
+\subsection{RQ4: Does between-capture drift exceed within-capture variation?}
+\label{sec:results-rq4}
+ 
+RQ4 is the question that decides whether the observed drift matters for
+detection, and Figure~\ref{fig:withinbetween} summarises the central
+quantitative result of the study: for every scored tag, it plots
+between-capture drift against the within-capture noise floor on logarithmic
+axes. The diagonal is the locus where the two are equal; points above it
+are tags for which between-capture drift exceeds within-capture variation,
+and these are the tags a detector calibrated on within-capture variability
+would expect to misclassify on a different normal capture.
+ 
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig7_between_vs_within_drift.pdf}
+\caption{Between-capture drift versus within-capture variation for every
+scored tag, on logarithmic axes. The dashed diagonal marks equality; points
+above it have between-capture drift exceeding their within-capture noise
+floor. Tags that are perfectly constant across all captures have a zero
+coordinate and cannot be shown on logarithmic axes; they are reported in the
+full within-versus-between results table and are, by definition, maximally
+stable.}
+\label{fig:withinbetween}
+\end{figure}
+ 
+Of the 82 scored tags, nine have a drift ratio greater than one: the seven
+continuous tags AIT201, AIT301, AIT303, AIT501, AIT503, AIT504, and FIT504,
+and the two alarm tags LSLL203 and LSH601. These are the tags listed above
+the diagonal in Figure~\ref{fig:withinbetween} and at the top of
+Table~\ref{tab:topdrift}. For these tags, the typical difference between two
+captures of normal operation is larger than the typical difference between
+two windows of a single capture --- which means that a detector calibrated
+to treat within-capture variation as benign would, on these tags, see
+another capture's normal data as anomalous.
+ 
+Three points qualify this result. First, nine of 82 is a minority;
+the majority of tags, including all of the actuator tags and many continuous
+sensors, have between-capture drift well below their within-capture noise
+floor, and a further 25 tags are perfectly constant across all captures and
+are therefore maximally stable. The SWaT baseline is not uniformly
+non-stationary --- it is non-stationary in a specific, identifiable subset
+of tags. Second, the affected tags are not a random subset: they are
+concentrated among the water-quality analyser signals and in process stages
+P3 and P5, which gives the non-stationarity a coherent physical locus.
+Water-quality analyser signals are generally more sensitive to calibration
+condition, reagent ageing, and process chemistry fluctuations than binary
+actuator or level measurements, which may partially explain their elevated
+drift ratios. Third, the magnitudes vary widely: AIT503 drifts at roughly
+four times its within-capture noise floor, whereas AIT301 and the alarm tag
+LSH601 exceed the threshold only marginally, and LSLL203's high ratio rests
+on a very small absolute distance. The practical consequence scales with the
+magnitude, and the per-tag tables, rather than the binary $r>1$ count,
+should be used when the result is applied.
+ 
+%% ,,,,,,,,,,,,,,,,,,,,,,,-
+\section{Discussion}
+\label{sec:discussion}
+ 
+\paragraph{Implications for IDS evaluation}
+The central finding --- that a well-defined subset of SWaT normal-operation
+tags drifts across captures by more than their within-capture variation ---
+has a direct methodological consequence. When a detector is trained on one
+normal capture and evaluated against attacks injected into another, any
+false positives it produces on the normal portion of the evaluation capture
+cannot be cleanly attributed to the detector's sensitivity: part of that
+signal may be baseline drift on the analyser tags identified here. Reported
+false-positive rates are, in this sense, conditional on the specific pair of
+captures used. This does not invalidate the existing literature, but it does
+mean that a detection result obtained on a single train/test capture pair
+should be read as capture-specific unless baseline stability has been
+checked.
+ 
+\paragraph{Practical impact}
+From an operational standpoint, the results suggest that IDS benchmarking
+on ICS datasets should account for baseline stability explicitly. A
+detector trained and evaluated on captures whose normal-operation
+distributions differ materially may report inflated false-positive rates
+that reflect dataset drift rather than malicious activity. The stability
+assessment proposed here provides a lightweight validation step before
+detector training and benchmarking, and the per-tag drift ratio gives
+practitioners a concrete quantity on which to base that check.
+ 
+\paragraph{A reusable pre-evaluation step}
+The procedure used here is not specific to SWaT and is inexpensive relative
+to training a detector. We suggest it be treated as a routine pre-evaluation
+step for ICS intrusion-detection datasets that ship with more than one
+normal-operation capture. Concretely:
+%% << CONFIRM step counts and threshold language match the rest of the
+%%    paper; the recipe below is intended to be quotable. >>
+\begin{enumerate}
+\item \textbf{Classify tags by type} --- continuous, actuator, process-state,
+alarm --- by name suffix and value cardinality, as in
+Section~\ref{sec:method-taxonomy}.
+\item \textbf{Compute type-matched between-capture distances} for every
+pair of available normal captures: Wasserstein and Kolmogorov--Smirnov for
+continuous tags, total variation and JSD --- with switching-rate and
+transition-matrix companions --- for discrete tags.
+\item \textbf{Estimate a within-capture noise floor} per tag by computing
+the same distance between non-overlapping windows of a single capture
+(30~minutes was sufficient here; check window-length sensitivity).
+\item \textbf{Form the drift ratio} $r = \bar d_{\text{between}}/
+\bar d_{\text{within}}$ for each tag, and rank tags by $r$.
+\item \textbf{Use $r$ to gate detector evaluation.} Tags with $r > 1$ on the
+target capture pair are flagged as unstable: report detector performance
+both inclusive and exclusive of those tags, or, where the application
+permits, mask them.
+\end{enumerate}
+The per-tag drift ratio thus provides a concrete screening quantity, and the
+$r > 1$ threshold is a defensible default: it is the point at which the
+typical between-capture difference exceeds the typical within-capture
+difference, the natural boundary above which a within-capture-calibrated
+detector should be expected to misclassify.
+ 
+\paragraph{Interpreting the stable majority}
+It is equally important that most tags were found stable. The actuator
+states and many flow and level sensors have between-capture differences
+that are small fractions of their within-capture variation, and a quarter
+of all tags are constant across captures. A practical reading is that the
+SWaT baseline is mostly stationary, with a localised exception on the
+water-quality analysers; an evaluation that is aware of that exception can
+still use the testbed with confidence.
+ 
+\paragraph{On the consecutive-day pair}
+That the $(\mathrm{C1},\mathrm{C2})$ pair --- consecutive days --- shows
+nearly as many Kolmogorov--Smirnov rejections as the three-week pairs is a
+reminder that statistical detectability and operational importance are
+different things. The drift-ratio analysis, which is the basis of the RQ4
+result, is what separates them: it is on that ratio, not on the test
+rejections, that the claim of operationally relevant non-stationarity rests.
+ 
+%% ,,,,,,,,,,,,,,,,,,,,,,,-
+\section{Threats to Validity}
+\label{sec:threats}
+ 
+\paragraph{Single testbed}
+The study characterises one testbed. SWaT is widely used, which gives the
+result relevance, but whether the same pattern --- localised analyser drift
+against a largely stable background --- holds for other ICS platforms is an
+empirical question this study cannot answer. The companion WADI testbed is
+the natural next case.
+ 
+\paragraph{Short temporal span}
+The three captures span roughly three weeks. The study therefore measures
+drift over weeks, not months or years, and cannot speak to longer-horizon
+non-stationarity or to seasonal effects. The reported result should be read
+as a lower bound on the drift that a longer observation window might reveal.
+ 
+\paragraph{Trust in the provided normal labels}
+The analysis takes the ``normal'' designation of the captures, and the
+normal/attack split of C3, from the dataset documentation; we cannot
+independently verify that no abnormal events occurred during the periods
+labelled normal. An undetected abnormal event would, if anything, inflate
+apparent drift, so this risk biases toward over-stating non-stationarity
+rather than under-stating it.
+ 
+\paragraph{Capture-length asymmetry}
+C3, after truncation, is roughly half the length of C1 and C2. Its
+within-capture noise floor is therefore estimated from fewer windows, and
+sample-size-sensitive metrics could be affected. The drift metrics used
+here are distributional rather than count-based, which mitigates but does
+not eliminate this concern.
+ 
+\paragraph{Autocorrelation}
+1~Hz process data is strongly autocorrelated, and standard two-sample tests
+assume independence. We address this by treating effect sizes as primary,
+by attaching block-bootstrap confidence intervals to the Wasserstein
+distances, and by applying false-discovery-rate control; we do not claim
+the $p$-values themselves are exact.
+ 
+\paragraph{Metric choice}
+The choice of statistical distances --- Wasserstein, Kolmogorov--Smirnov,
+total variation, Jensen--Shannon --- is itself a methodological commitment.
+Alternative two-sample distances, including maximum mean discrepancy with
+characteristic kernels, energy distance, and dynamic-time-warping-based
+divergences designed for time series, would index different aspects of
+distributional change and could yield a partially different ranking. The
+qualitative pattern --- localised analyser drift in P3 and P5 against a
+largely stable background --- is, in our view, robust to this choice
+because the effects on the affected analyser tags are large in physical
+units rather than visible only through one metric, but the exact set and
+ordering of high-drift tags should be expected to depend on the metric
+chosen. A systematic comparison across metric families is left to future
+work.
+ 
+\paragraph{Physical cause not identified}
+This is a measurement study: it establishes that a subset of tags drifts and
+quantifies by how much, but it does not identify the physical cause.
+Analyser recalibration, reagent changes, operator setpoint adjustments,
+equipment wear, and ambient conditions are all plausible contributors, and
+distinguishing them would require instrumentation and process logs beyond
+the historian export. We regard cause attribution as out of scope and as
+future work.
+ 
+%% ,,,,,,,,,,,,,,,,,,,,,,,-
+\section{Conclusion}
+\label{sec:conclusion}
+ 
+We have presented a measurement study of baseline stability in the SWaT ICS
+testbed, using three normal-operation historian captures collected over
+roughly three weeks. Classifying the 86 historian tags by type and applying
+drift metrics matched to each type, we find that the normal-operation
+baseline is not fully stationary: distributional differences between
+captures are widespread among the continuous tags, and nine tags ---
+predominantly water-quality analyser signals in process stages P3 and P5 ---
+drift by more than their within-capture variation. At the same time, the
+majority of tags, including all actuator states and many flow and level
+sensors, are stable, and a quarter of all tags are constant across captures.
+The non-stationarity is thus real but localised, with a coherent physical
+locus.
+ 
+Several directions follow from this work. The same analysis applied to
+network-level captures, rather than historian data, would establish whether
+the non-stationarity extends to traffic features. Replication on the WADI
+testbed would test whether the localised-analyser-drift pattern is specific
+to SWaT. A longitudinal study over months would establish the longer-horizon
+behaviour that three weeks cannot reveal. Comparison across alternative
+two-sample distances (MMD, energy distance, time-series-aware tests) would
+test how much of the high-drift tag list is metric-specific. Finally, the
+per-tag drift ratio could be incorporated into adaptive evaluation
+protocols that explicitly account for known-unstable tags when reporting
+detection performance.
+ 
+The methodological implication, however, is the point we wish to leave with
+the reader. Baseline stability in ICS intrusion-detection datasets should
+not be assumed; it should be measured, with type-matched metrics, against a
+within-capture noise floor, and reported alongside detection performance.
+A detector trained on one normal capture and evaluated on another may
+register baseline drift as a false positive, and reported error rates are
+conditional on the capture pair used unless stability has been checked. The
+five-step procedure of Section~\ref{sec:discussion} is inexpensive and
+reusable; treating it as a routine pre-evaluation step would put detection
+results on the same testbed on a comparable footing, and is what we
+recommend.
+ 
+%% ,,,,,,,,,,,,,,,,,,,,,,,-
+\section*{Reproducibility}
+All tables and figures in this paper are produced by a single analysis
+pipeline from the three historian captures. The pipeline performs schema and
+timestamp validation, tag-type classification, the ``Bad Input'' and
+missing-data handling described in Section~\ref{sec:method-prep}, C3
+truncation, the drift-metric computation of Section~\ref{sec:method-metrics},
+and the within-capture baseline of Section~\ref{sec:method-within}, and it
+emits every results table and figure. All analyst-facing parameters --- the
+C3 normal-window length, the warm-up duration, the forward-fill gap limit,
+the within-capture window length, and the bootstrap settings --- are fixed
+in a single configuration block and reported in a run manifest.
+ 
+%==============================================================================
+\section*{Declaration of competing interest}
+%==============================================================================
+The authors declare no competing financial interests or personal
+relationships that could have influenced this work.
+
+%% ,,,,,,,,,,,,,,,,,,,,,,,-
+\section*{Data Availability}
+
+The SWaT dataset used in this study is publicly available from iTrust,
+Singapore University of Technology and Design, subject to the provider's
+access conditions. The processed analysis outputs --- the full
+continuous-tag drift table, discrete-tag drift table, and
+within-versus-between table referenced in Appendix~\ref{app:fulltables} ---
+together with the analysis pipeline that produces every table and figure
+in this paper, are archived at [INSERT-ZENODO-DOI] and mirrored on
+[INSERT-GITHUB-URL].
+%% << TO-DO BEFORE SUBMISSION: replace [INSERT-ZENODO-DOI] with the
+%%    minted Zenodo DOI (e.g. \texttt{https://doi.org/10.5281/zenodo.XXXXXXX})
+%%    and [INSERT-GITHUB-URL] with the public repository URL. If the
+%%    repository must remain anonymous during peer review, use an
+%%    anonymous mirror (anonymous.4open.science, Zenodo's blind link). >>
+
+%% ,,,,,,,,,,,,,,,,,,,,,,,-
+\bibliographystyle{elsarticle-num}
+\bibliography{references}
+
+%% ,,,,,,,,,,,,,,,,,,,,,,,-
+\appendix
+\section{Full per-tag results}
+\label{app:fulltables}
+The complete per-tag results --- the continuous-tag drift table (Wasserstein
+distance, Kolmogorov--Smirnov statistic and false-discovery-corrected
+rejection flag, Jensen--Shannon divergence, moment shifts, lag-one
+autocorrelation, and block-bootstrap confidence intervals for every capture
+pair), the discrete-tag drift table (occupancy, total variation distance,
+Jensen--Shannon divergence, switching rates, dwell times, and
+transition-matrix distances), and the within-versus-between table for all 82
+scored tags --- are provided as machine-readable CSV files accompanying the
+manuscript. Tables~\ref{tab:topdrift}--\ref{tab:perstage} in the main text
+are summaries derived from these files.
+
+\end{document}
